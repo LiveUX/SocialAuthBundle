@@ -1,0 +1,63 @@
+{
+    "name": "liveux/social-auth-bundle",
+    "description": "Lightweight OAuth 2.0 / OpenID Connect Symfony bundle supporting Google, Facebook, and LinkedIn with PKCE, state CSRF protection, and clean host-app user handler integration.",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "LiveUX Contributors",
+            "homepage": "https://github.com/LiveUX"
+        }
+    ],
+    "keywords": [
+        "symfony",
+        "symfony-bundle",
+        "oauth2",
+        "oidc",
+        "social-login",
+        "google",
+        "facebook",
+        "linkedin",
+        "pkce",
+        "liveux"
+    ],
+    "require": {
+        "php": ">=8.3",
+        "psr/cache": "^3.0",
+        "psr/log": "^3.0",
+        "symfony/config": "^6.4|^7.0|^8.0",
+        "symfony/dependency-injection": "^6.4|^7.0|^8.0",
+        "symfony/framework-bundle": "^6.4|^7.0|^8.0",
+        "symfony/http-client-contracts": "^3.5",
+        "symfony/http-foundation": "^6.4|^7.0|^8.0",
+        "symfony/http-kernel": "^6.4|^7.0|^8.0",
+        "symfony/routing": "^6.4|^7.0|^8.0",
+        "symfony/service-contracts": "^3.0",
+        "symfony/twig-bundle": "^6.4|^7.0|^8.0"
+    },
+    "suggest": {
+        "symfony/http-client": "Required to perform OAuth token exchange and user profile requests",
+        "symfony/rate-limiter": "Recommended to rate-limit social login start and callback routes",
+        "symfony/security-bundle": "Recommended to log users in inside your SocialUserHandlerInterface implementation"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0|^12.0|^13.0",
+        "symfony/cache": "^6.4|^7.0|^8.0",
+        "symfony/http-client": "^6.4|^7.0|^8.0",
+        "symfony/rate-limiter": "^6.4|^7.0|^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "LiveUX\\SocialAuthBundle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "LiveUX\\SocialAuthBundle\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
