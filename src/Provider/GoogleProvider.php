@@ -77,9 +77,7 @@ final class GoogleProvider extends AbstractOAuthProvider
         }
 
         $tokenData = $this->requestTokenPost(self::TOKEN_URL, $body);
-        $idTokenClaims = is_string($tokenData['id_token'] ?? null)
-            ? $this->decodeIdTokenClaims($tokenData['id_token'])
-            : [];
+        $idTokenClaims = $this->extractAndValidateIdTokenClaims($tokenData, $expectedNonce);
 
         if ($idTokenClaims !== []) {
             $this->verifyOidcClaims($idTokenClaims, $config->clientId, $expectedNonce);
@@ -90,20 +88,21 @@ final class GoogleProvider extends AbstractOAuthProvider
             'Authorization' => 'Bearer ' . $accessToken,
         ]);
 
-        $providerUserId = $this->nullableString($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
-        if ($providerUserId === null) {
-            throw new SocialAuthException('[google] Missing user identifier (sub).');
-        }
+        $this->verifyOidcSubjectMatch($userInfo, $idTokenClaims);
+
+        $providerUserId = $this->requireValidSubject($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
+
+        [$email, $emailVerified] = $this->resolveVerifiedEmail($userInfo, $idTokenClaims);
 
         return new SocialUserProfile(
             provider: $this->getName(),
             providerUserId: $providerUserId,
-            email: $this->normalizeEmail($userInfo['email'] ?? $idTokenClaims['email'] ?? null),
-            emailVerified: (bool) ($userInfo['email_verified'] ?? $idTokenClaims['email_verified'] ?? false),
-            firstName: $this->nullableString($userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null),
-            lastName: $this->nullableString($userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null),
-            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null),
-            avatarUrl: $this->nullableString($userInfo['picture'] ?? $idTokenClaims['picture'] ?? null),
+            email: $email,
+            emailVerified: $emailVerified,
+            firstName: $this->nullableString($userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null, 128),
+            lastName: $this->nullableString($userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null, 128),
+            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null, 255),
+            avatarUrl: SocialUserProfile::sanitizeHttpsUrl($userInfo['picture'] ?? $idTokenClaims['picture'] ?? null),
             rawClaims: $userInfo,
         );
     }
@@ -118,11 +117,8 @@ final class GoogleProvider extends AbstractOAuthProvider
             throw new SocialAuthException('[google] Invalid OpenID Connect issuer.');
         }
 
-        $aud = $claims['aud'] ?? null;
-        if (!is_string($aud) || !hash_equals($expectedClientId, $aud)) {
-            throw new SocialAuthException('[google] Invalid OpenID Connect audience.');
-        }
-
+        $this->verifyOidcAudience($claims, $expectedClientId);
+        $this->verifyOidcTimestamps($claims);
         $this->verifyOidcNonce($expectedNonce, $claims);
     }
 }

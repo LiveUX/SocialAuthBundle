@@ -78,8 +78,9 @@ final class SocialAuthBundle extends AbstractBundle
         }
 
         $pwlessConfig = is_array($config['passwordless'] ?? null) ? $config['passwordless'] : [];
+        $cachePoolServiceId = trim((string) ($pwlessConfig['cache_pool'] ?? 'cache.app'));
         $services->get(PasswordlessService::class)
-            ->arg('$cachePool', service((string) ($pwlessConfig['cache_pool'] ?? 'cache.app')))
+            ->arg('$cachePool', service($cachePoolServiceId))
             ->arg('$ttlSeconds', (int) ($pwlessConfig['ttl_seconds'] ?? 300))
             ->arg('$maxAttempts', (int) ($pwlessConfig['max_attempts'] ?? 5));
 
@@ -91,10 +92,11 @@ final class SocialAuthBundle extends AbstractBundle
 
         $services->get(SocialAuthManager::class)
             ->arg('$providerConfigs', $providersConfig)
-            ->arg('$callbackRouteName', (string) ($config['callback_route_name'] ?? 'liveux_social_auth_callback'))
-            ->arg('$configProvider', $configProviderRef);
+            ->arg('$callbackRouteName', trim((string) ($config['callback_route_name'] ?? 'liveux_social_auth_callback')))
+            ->arg('$configProvider', $configProviderRef)
+            ->arg('$cachePool', service($cachePoolServiceId));
 
-        $handlerId = (string) $config['user_handler'];
+        $handlerId = trim((string) $config['user_handler']);
         $services->alias(SocialUserHandlerInterface::class, $handlerId);
 
         $rateLimiterRef = null;

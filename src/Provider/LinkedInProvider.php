@@ -64,11 +64,15 @@ final class LinkedInProvider extends AbstractOAuthProvider
             'redirect_uri' => $redirectUri,
         ]);
 
-        $idTokenClaims = is_string($tokenData['id_token'] ?? null)
-            ? $this->decodeIdTokenClaims($tokenData['id_token'])
-            : [];
+        $idTokenClaims = $this->extractAndValidateIdTokenClaims($tokenData, $expectedNonce);
 
         if ($idTokenClaims !== []) {
+            $issuer = $idTokenClaims['iss'] ?? null;
+            if (!in_array($issuer, ['https://www.linkedin.com', 'https://www.linkedin.com/oauth'], true)) {
+                throw new SocialAuthException('[linkedin] Invalid OpenID Connect issuer.');
+            }
+            $this->verifyOidcAudience($idTokenClaims, $config->clientId);
+            $this->verifyOidcTimestamps($idTokenClaims);
             $this->verifyOidcNonce($expectedNonce, $idTokenClaims);
         }
 
@@ -77,20 +81,21 @@ final class LinkedInProvider extends AbstractOAuthProvider
             'Authorization' => 'Bearer ' . $accessToken,
         ]);
 
-        $providerUserId = $this->nullableString($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
-        if ($providerUserId === null) {
-            throw new SocialAuthException('[linkedin] Missing user identifier (sub).');
-        }
+        $this->verifyOidcSubjectMatch($userInfo, $idTokenClaims);
+
+        $providerUserId = $this->requireValidSubject($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
+
+        [$email, $emailVerified] = $this->resolveVerifiedEmail($userInfo, $idTokenClaims);
 
         return new SocialUserProfile(
             provider: $this->getName(),
             providerUserId: $providerUserId,
-            email: $this->normalizeEmail($userInfo['email'] ?? $idTokenClaims['email'] ?? null),
-            emailVerified: (bool) ($userInfo['email_verified'] ?? $idTokenClaims['email_verified'] ?? false),
-            firstName: $this->nullableString($userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null),
-            lastName: $this->nullableString($userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null),
-            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null),
-            avatarUrl: $this->nullableString($userInfo['picture'] ?? $idTokenClaims['picture'] ?? null),
+            email: $email,
+            emailVerified: $emailVerified,
+            firstName: $this->nullableString($userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null, 128),
+            lastName: $this->nullableString($userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null, 128),
+            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null, 255),
+            avatarUrl: SocialUserProfile::sanitizeHttpsUrl($userInfo['picture'] ?? $idTokenClaims['picture'] ?? null),
             rawClaims: $userInfo,
         );
     }

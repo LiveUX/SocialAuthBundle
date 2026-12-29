@@ -70,7 +70,9 @@ return static function (ContainerConfigurator $container): void {
             '$urlGenerator' => service(UrlGeneratorInterface::class),
             '$callbackRouteName' => 'liveux_social_auth_callback',
             '$configProvider' => null,
-        ]);
+            '$cachePool' => service('cache.app'),
+        ])
+        ->tag('kernel.reset', ['method' => 'reset']);
 
     $services->set(SocialAuthController::class)
         ->public()

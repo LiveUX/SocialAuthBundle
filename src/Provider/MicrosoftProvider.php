@@ -78,15 +78,15 @@ final class MicrosoftProvider extends AbstractOAuthProvider
         }
 
         $tokenData = $this->requestTokenPost(self::TOKEN_URL, $body);
-        $idTokenClaims = is_string($tokenData['id_token'] ?? null)
-            ? $this->decodeIdTokenClaims($tokenData['id_token'])
-            : [];
+        $idTokenClaims = $this->extractAndValidateIdTokenClaims($tokenData, $expectedNonce);
 
         if ($idTokenClaims !== []) {
-            $aud = $idTokenClaims['aud'] ?? null;
-            if (!is_string($aud) || !hash_equals($config->clientId, $aud)) {
-                throw new SocialAuthException('[microsoft] Invalid OpenID Connect audience.');
+            $issuer = $idTokenClaims['iss'] ?? null;
+            if (!is_string($issuer) || preg_match('#^https://login\.microsoftonline\.com/[a-zA-Z0-9-]+/v2\.0$#', $issuer) !== 1) {
+                throw new SocialAuthException('[microsoft] Invalid OpenID Connect issuer.');
             }
+            $this->verifyOidcAudience($idTokenClaims, $config->clientId);
+            $this->verifyOidcTimestamps($idTokenClaims);
             $this->verifyOidcNonce($expectedNonce, $idTokenClaims);
         }
 
@@ -95,22 +95,21 @@ final class MicrosoftProvider extends AbstractOAuthProvider
             'Authorization' => 'Bearer ' . $accessToken,
         ]);
 
-        $providerUserId = $this->nullableString($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
-        if ($providerUserId === null) {
-            throw new SocialAuthException('[microsoft] Missing user identifier (sub).');
-        }
+        $this->verifyOidcSubjectMatch($userInfo, $idTokenClaims);
 
-        $email = $this->normalizeEmail($userInfo['email'] ?? $idTokenClaims['email'] ?? $idTokenClaims['preferred_username'] ?? null);
-        $emailVerified = $email !== null && (bool) ($userInfo['email_verified'] ?? $idTokenClaims['email_verified'] ?? true);
+        $providerUserId = $this->requireValidSubject($userInfo['sub'] ?? $idTokenClaims['sub'] ?? null);
+
+        // preferred_username is a mutable sign-in name, not proof of email ownership.
+        [$email, $emailVerified] = $this->resolveVerifiedEmail($userInfo, $idTokenClaims);
 
         return new SocialUserProfile(
             provider: $this->getName(),
             providerUserId: $providerUserId,
             email: $email,
             emailVerified: $emailVerified,
-            firstName: $this->nullableString($userInfo['givenname'] ?? $userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null),
-            lastName: $this->nullableString($userInfo['familyname'] ?? $userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null),
-            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null),
+            firstName: $this->nullableString($userInfo['givenname'] ?? $userInfo['given_name'] ?? $idTokenClaims['given_name'] ?? null, 128),
+            lastName: $this->nullableString($userInfo['familyname'] ?? $userInfo['family_name'] ?? $idTokenClaims['family_name'] ?? null, 128),
+            displayName: $this->nullableString($userInfo['name'] ?? $idTokenClaims['name'] ?? null, 255),
             avatarUrl: null,
             rawClaims: $userInfo,
         );

@@ -39,12 +39,21 @@ final class SocialAuthController
             return $this->userHandler->handleError($request, $provider, $e);
         }
 
-        return new RedirectResponse($authorizationUrl);
+        $response = new RedirectResponse($authorizationUrl);
+        $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        $response->headers->set('Pragma', 'no-cache');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response;
     }
 
     public function callback(string $provider, Request $request): Response
     {
-        if (!$this->consumeRateLimit('callback', $request)) {
+        $bucket = $request->isMethod('GET') && array_key_exists('_relay', $request->query->all())
+            ? 'callback_relay'
+            : 'callback';
+
+        if (!$this->consumeRateLimit($bucket, $request)) {
             return $this->userHandler->handleError(
                 $request,
                 $provider,
@@ -53,6 +62,11 @@ final class SocialAuthController
         }
 
         try {
+            $relayUrl = $this->manager->stageFormPostRelayIfNeeded($provider, $request);
+            if ($relayUrl !== null) {
+                return self::buildFormPostRelayResponse($relayUrl);
+            }
+
             $profile = $this->manager->handleCallback($provider, $request);
         } catch (SocialAuthException $e) {
             return $this->userHandler->handleError($request, $provider, $e);
@@ -63,28 +77,81 @@ final class SocialAuthController
 
     public function facebookDataDeletion(Request $request): Response
     {
-        $signedRequest = $request->request->getString('signed_request');
-        if ($signedRequest === '') {
-            return new JsonResponse(['error' => 'Missing signed_request parameter.'], Response::HTTP_BAD_REQUEST);
+        if (!$this->consumeRateLimit('data_deletion', $request)) {
+            return self::noStoreJson(['error' => 'Too many requests.'], Response::HTTP_TOO_MANY_REQUESTS);
+        }
+
+        $rawSignedRequest = $request->request->all()['signed_request'] ?? null;
+        if (!is_string($rawSignedRequest)) {
+            return self::noStoreJson(['error' => 'Invalid signed_request parameter.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $signedRequest = trim($rawSignedRequest);
+        if (strlen($signedRequest) > 65536) {
+            return self::noStoreJson(['error' => 'Invalid signed_request size.'], Response::HTTP_BAD_REQUEST);
+        }
+        if ($signedRequest === '' || !str_contains($signedRequest, '.')) {
+            return self::noStoreJson(['error' => 'Invalid signed_request parameter.'], Response::HTTP_BAD_REQUEST);
         }
 
         try {
             $provider = $this->manager->getProvider('facebook');
             $config = $this->manager->getProviderConfig('facebook');
             if (!$provider instanceof FacebookProvider || !$config->isConfigured()) {
-                return new JsonResponse(['error' => 'Facebook provider is not configured.'], Response::HTTP_SERVICE_UNAVAILABLE);
+                return self::noStoreJson(['error' => 'Facebook provider is not configured.'], Response::HTTP_SERVICE_UNAVAILABLE);
             }
 
             $payload = $provider->parseSignedRequest($signedRequest, $config->clientSecret);
-            $userId = is_string($payload['user_id'] ?? null) ? $payload['user_id'] : '';
-            if ($userId === '') {
-                return new JsonResponse(['error' => 'Missing user_id in signed_request.'], Response::HTTP_BAD_REQUEST);
+            $rawUserId = $payload['user_id'] ?? null;
+            $userId = is_string($rawUserId) ? trim($rawUserId) : '';
+            if ($userId === '' || strlen($userId) > 64 || !ctype_digit($userId)) {
+                return self::noStoreJson(['error' => 'Invalid user_id in signed_request.'], Response::HTTP_BAD_REQUEST);
             }
 
-            return $this->userHandler->handleDataDeletion($request, 'facebook', $userId);
-        } catch (SocialAuthException $e) {
-            return new JsonResponse(['error' => $e->getMessage()], Response::HTTP_BAD_REQUEST);
+            if (!$this->manager->consumeFacebookDeletionReplayGuard($signedRequest)) {
+                return self::noStoreJson(['error' => 'Duplicate signed_request.'], Response::HTTP_CONFLICT);
+            }
+
+            $response = $this->userHandler->handleDataDeletion($request, 'facebook', $userId);
+            $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+
+            return $response;
+        } catch (SocialAuthException) {
+            return self::noStoreJson(['error' => 'Invalid signed_request.'], Response::HTTP_BAD_REQUEST);
         }
+    }
+
+    private static function buildFormPostRelayResponse(string $relayUrl): Response
+    {
+        $escapedUrl = htmlspecialchars($relayUrl, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8');
+        $html = '<!DOCTYPE html><html><head><meta charset="utf-8">'
+            . '<meta http-equiv="refresh" content="0;url=' . $escapedUrl . '">'
+            . '<title>Redirecting</title></head><body></body></html>';
+
+        $response = new Response($html, Response::HTTP_OK, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate, private',
+            'Pragma' => 'no-cache',
+            'Referrer-Policy' => 'no-referrer',
+            'Content-Security-Policy' => "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            'X-Robots-Tag' => 'noindex, nofollow',
+            'X-Frame-Options' => 'DENY',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+
+        return $response;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function noStoreJson(array $payload, int $status): JsonResponse
+    {
+        $response = new JsonResponse($payload, $status);
+        $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        $response->headers->set('Pragma', 'no-cache');
+
+        return $response;
     }
 
     private function consumeRateLimit(string $action, Request $request): bool
@@ -93,7 +160,8 @@ final class SocialAuthController
             return true;
         }
 
-        $key = $action . ':' . ($request->getClientIp() ?? 'unknown');
+        $ipHash = substr(hash('sha256', $request->getClientIp() ?? 'unknown'), 0, 32);
+        $key = $action . ':' . $ipHash;
 
         return $this->rateLimiter->create($key)->consume(1)->isAccepted();
     }

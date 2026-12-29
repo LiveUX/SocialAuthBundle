@@ -32,7 +32,7 @@ enum SocialProvider: string
             self::GOOGLE => ['openid', 'email', 'profile'],
             self::FACEBOOK => ['email', 'public_profile'],
             self::LINKEDIN => ['openid', 'profile', 'email'],
-            self::MICROSOFT => ['openid', 'email', 'profile', 'User.Read'],
+            self::MICROSOFT => ['openid', 'email', 'profile'],
             self::APPLE => ['name', 'email'],
         };
     }

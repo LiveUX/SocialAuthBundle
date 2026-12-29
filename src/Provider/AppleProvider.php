@@ -42,7 +42,7 @@ final class AppleProvider extends AbstractOAuthProvider
             'client_id' => $config->clientId,
             'redirect_uri' => $redirectUri,
             'response_type' => 'code',
-            'response_mode' => 'query',
+            'response_mode' => $scopes !== [] ? 'form_post' : 'query',
             'scope' => implode(' ', $scopes),
             'state' => $state,
             'nonce' => $nonce,
@@ -65,12 +65,12 @@ final class AppleProvider extends AbstractOAuthProvider
             'redirect_uri' => $redirectUri,
         ]);
 
-        $idToken = $this->nullableString($tokenData['id_token'] ?? null);
-        if ($idToken === null) {
+        $rawIdToken = $tokenData['id_token'] ?? null;
+        if (!is_string($rawIdToken) || trim($rawIdToken) === '') {
             throw new SocialAuthException('[apple] Missing id_token in response.');
         }
 
-        $claims = $this->decodeIdTokenClaims($idToken);
+        $claims = $this->decodeIdTokenClaims(trim($rawIdToken));
         if ($claims === []) {
             throw new SocialAuthException('[apple] Invalid id_token payload.');
         }
@@ -80,17 +80,11 @@ final class AppleProvider extends AbstractOAuthProvider
             throw new SocialAuthException('[apple] Invalid OpenID Connect issuer.');
         }
 
-        $aud = $claims['aud'] ?? null;
-        if (!is_string($aud) || !hash_equals($config->clientId, $aud)) {
-            throw new SocialAuthException('[apple] Invalid OpenID Connect audience.');
-        }
-
+        $this->verifyOidcAudience($claims, $config->clientId);
+        $this->verifyOidcTimestamps($claims);
         $this->verifyOidcNonce($expectedNonce, $claims);
 
-        $providerUserId = $this->nullableString($claims['sub'] ?? null);
-        if ($providerUserId === null) {
-            throw new SocialAuthException('[apple] Missing user identifier (sub).');
-        }
+        $providerUserId = $this->requireValidSubject($claims['sub'] ?? null);
 
         $email = $this->normalizeEmail($claims['email'] ?? null);
         $rawVerified = $claims['email_verified'] ?? false;

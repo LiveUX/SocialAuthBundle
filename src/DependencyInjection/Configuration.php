@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LiveUX\SocialAuthBundle\DependencyInjection;
 
+use LiveUX\SocialAuthBundle\Enum\SocialProvider;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -67,7 +68,7 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('client_secret')->defaultValue('')->end()
                                 ->arrayNode('scopes')
                                     ->scalarPrototype()->end()
-                                    ->defaultValue(['openid', 'email', 'profile'])
+                                    ->defaultValue(SocialProvider::GOOGLE->defaultScopes())
                                 ->end()
                             ->end()
                         ->end()
@@ -79,7 +80,7 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('client_secret')->defaultValue('')->end()
                                 ->arrayNode('scopes')
                                     ->scalarPrototype()->end()
-                                    ->defaultValue(['email', 'public_profile'])
+                                    ->defaultValue(SocialProvider::FACEBOOK->defaultScopes())
                                 ->end()
                             ->end()
                         ->end()
@@ -91,7 +92,7 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('client_secret')->defaultValue('')->end()
                                 ->arrayNode('scopes')
                                     ->scalarPrototype()->end()
-                                    ->defaultValue(['openid', 'profile', 'email'])
+                                    ->defaultValue(SocialProvider::LINKEDIN->defaultScopes())
                                 ->end()
                             ->end()
                         ->end()
@@ -103,7 +104,7 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('client_secret')->defaultValue('')->end()
                                 ->arrayNode('scopes')
                                     ->scalarPrototype()->end()
-                                    ->defaultValue(['openid', 'email', 'profile', 'User.Read'])
+                                    ->defaultValue(SocialProvider::MICROSOFT->defaultScopes())
                                 ->end()
                             ->end()
                         ->end()
@@ -115,7 +116,7 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('client_secret')->defaultValue('')->end()
                                 ->arrayNode('scopes')
                                     ->scalarPrototype()->end()
-                                    ->defaultValue(['name', 'email'])
+                                    ->defaultValue(SocialProvider::APPLE->defaultScopes())
                                 ->end()
                             ->end()
                         ->end()

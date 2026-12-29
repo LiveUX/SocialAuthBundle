@@ -51,34 +51,28 @@ final class FacebookProvider extends AbstractOAuthProvider
         ?string $codeVerifier = null,
         ?string $expectedNonce = null,
     ): SocialUserProfile {
-        $tokenUrl = $this->buildUrl(self::TOKEN_URL, [
+        $tokenData = $this->requestTokenPost(self::TOKEN_URL, [
             'client_id' => $config->clientId,
             'client_secret' => $config->clientSecret,
             'redirect_uri' => $redirectUri,
             'code' => $code,
         ]);
-
-        $tokenData = $this->requestJsonGet($tokenUrl);
-        $accessToken = $this->nullableString($tokenData['access_token'] ?? null);
-        if ($accessToken === null) {
-            throw new SocialAuthException('[facebook] Missing access token in response.');
-        }
+        $accessToken = (string) $tokenData['access_token'];
 
         $profileUrl = $this->buildUrl(self::USERINFO_URL, [
             'fields' => 'id,name,first_name,last_name,email,picture.type(large)',
-            'access_token' => $accessToken,
+            'appsecret_proof' => hash_hmac('sha256', $accessToken, $config->clientSecret),
         ]);
 
-        $userInfo = $this->requestJsonGet($profileUrl);
-        $providerUserId = $this->nullableString($userInfo['id'] ?? null);
-        if ($providerUserId === null) {
-            throw new SocialAuthException('[facebook] Missing user identifier (id).');
-        }
+        $userInfo = $this->requestJsonGet($profileUrl, [
+            'Authorization' => 'Bearer ' . $accessToken,
+        ]);
+        $providerUserId = $this->requireValidSubject($userInfo['id'] ?? null, 'id');
 
         $email = $this->normalizeEmail($userInfo['email'] ?? null);
         $avatarUrl = null;
-        if (isset($userInfo['picture']['data']['url']) && is_string($userInfo['picture']['data']['url'])) {
-            $avatarUrl = $this->nullableString($userInfo['picture']['data']['url']);
+        if (isset($userInfo['picture']['data']['url'])) {
+            $avatarUrl = SocialUserProfile::sanitizeHttpsUrl($userInfo['picture']['data']['url']);
         }
 
         return new SocialUserProfile(
@@ -87,9 +81,9 @@ final class FacebookProvider extends AbstractOAuthProvider
             email: $email,
             // Meta Graph API only returns the email field when it is verified on Facebook.
             emailVerified: $email !== null,
-            firstName: $this->nullableString($userInfo['first_name'] ?? null),
-            lastName: $this->nullableString($userInfo['last_name'] ?? null),
-            displayName: $this->nullableString($userInfo['name'] ?? null),
+            firstName: $this->nullableString($userInfo['first_name'] ?? null, 128),
+            lastName: $this->nullableString($userInfo['last_name'] ?? null, 128),
+            displayName: $this->nullableString($userInfo['name'] ?? null, 255),
             avatarUrl: $avatarUrl,
             rawClaims: $userInfo,
         );
@@ -100,18 +94,30 @@ final class FacebookProvider extends AbstractOAuthProvider
      *
      * @return array<string, mixed>
      */
-    public function parseSignedRequest(string $signedRequest, string $appSecret): array
+    public function parseSignedRequest(string $signedRequest, #[\SensitiveParameter] string $appSecret): array
     {
+        if ($appSecret === '') {
+            throw new SocialAuthException('[facebook] Missing app secret for signed_request verification.');
+        }
+
+        if ($signedRequest === '' || strlen($signedRequest) > 65536) {
+            throw new SocialAuthException('[facebook] Invalid signed_request size.');
+        }
+
         $parts = explode('.', $signedRequest, 2);
         if (count($parts) !== 2) {
             throw new SocialAuthException('[facebook] Invalid signed_request format.');
         }
 
         [$encodedSig, $payload] = $parts;
+        if ($encodedSig === '' || $payload === '') {
+            throw new SocialAuthException('[facebook] Invalid signed_request format.');
+        }
+
         $sig = self::base64UrlDecode($encodedSig);
         $rawData = self::base64UrlDecode($payload);
 
-        if ($sig === null || $rawData === null) {
+        if ($sig === null || strlen($sig) !== 32 || $rawData === null || $rawData === '') {
             throw new SocialAuthException('[facebook] Invalid signed_request encoding.');
         }
 
@@ -126,8 +132,25 @@ final class FacebookProvider extends AbstractOAuthProvider
             throw new SocialAuthException('[facebook] Invalid signed_request JSON payload.', 0, $e);
         }
 
-        if (!is_array($data)) {
+        if (!is_array($data) || ($data !== [] && array_is_list($data))) {
             throw new SocialAuthException('[facebook] Invalid signed_request payload type.');
+        }
+
+        if (isset($data['algorithm'])) {
+            if (!is_string($data['algorithm']) || strtoupper($data['algorithm']) !== 'HMAC-SHA256') {
+                throw new SocialAuthException('[facebook] Unsupported signed_request algorithm.');
+            }
+        }
+
+        if (isset($data['issued_at'])) {
+            $issuedAt = $data['issued_at'];
+            if (!self::isValidNumericTimestamp($issuedAt)) {
+                throw new SocialAuthException('[facebook] Invalid signed_request issued_at claim.');
+            }
+            $now = time();
+            if ($issuedAt > ($now + 300) || $issuedAt < ($now - 86400)) {
+                throw new SocialAuthException('[facebook] Expired or future signed_request.');
+            }
         }
 
         return $data;
